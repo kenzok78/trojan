@@ -1,11 +1,9 @@
 package web
 
 import (
-	"errors"
 	"fmt"
 	"github.com/appleboy/gin-jwt/v2"
 	"github.com/gin-gonic/gin"
-	"github.com/muesli/cache2go"
 	"time"
 	"trojan/core"
 	"trojan/web/controller"
@@ -15,7 +13,6 @@ var (
 	identityKey    = "id"
 	authMiddleware *jwt.GinJWTMiddleware
 	err            error
-	cache          *cache2go.CacheTable
 )
 
 // Login auth用户验证结构体
@@ -24,25 +21,7 @@ type Login struct {
 	Password string `form:"password" json:"password" binding:"required"`
 }
 
-type failInfo struct {
-	ip    string
-	count int
-}
-
-func getRealIP(c *gin.Context) string {
-	ip := c.ClientIP()
-	if ip == "::1" || ip == "127.0.0.1" {
-		if len(c.GetHeader("X-Real-IP")) > 0 {
-			ip = c.GetHeader("X-Real-IP")
-		}
-	}
-	return ip
-}
-
 func jwtInit(timeout int) {
-	if cache == nil {
-		cache = cache2go.Cache("passError")
-	}
 	authMiddleware, err = jwt.New(&jwt.GinJWTMiddleware{
 		Realm:       "k8s-manager",
 		Key:         []byte("secret key"),
@@ -89,36 +68,10 @@ func jwtInit(timeout int) {
 					return nil, err
 				}
 			}
-			clientIP := getRealIP(c)
-			if !cache.Exists(clientIP) {
-				if password == pass {
-					return &loginVals, nil
-				} else {
-					cache.Add(clientIP, 30*time.Minute, &failInfo{
-						clientIP,
-						1,
-					})
-					return nil, errors.New("已输错1次密码, 还有2次机会")
-				}
-			} else {
-				res, _ := cache.Value(clientIP)
-				failCount := res.Data().(*failInfo).count
-				if failCount >= 3 {
-					return nil, errors.New("已输错3次密码, 请等待30min后解锁")
-				} else {
-					if password == pass {
-						cache.Delete(clientIP)
-						return &loginVals, nil
-					} else {
-						failCount += 1
-						cache.Add(clientIP, 30*time.Minute, &failInfo{
-							clientIP,
-							failCount,
-						})
-						return nil, errors.New(fmt.Sprintf("已输错%d次密码, 还有%d次机会", failCount, 3-failCount))
-					}
-				}
+			if password == pass {
+				return &loginVals, nil
 			}
+			return nil, jwt.ErrFailedAuthentication
 		},
 		Authorizator: func(data interface{}, c *gin.Context) bool {
 			if _, ok := data.(*Login); ok {
